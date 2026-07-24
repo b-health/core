@@ -1,0 +1,14 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Base64 = exports.Text = exports.Number = exports.DNI = exports.URL = exports.Sex = exports.EMail = exports.Phone = exports.CheckValue = void 0;
+var CheckValue_1 = require("./CheckValue");
+Object.defineProperty(exports, "CheckValue", { enumerable: true, get: function () { return CheckValue_1.CheckValue; } });
+var DataValues_1 = require("./DataValues");
+Object.defineProperty(exports, "Phone", { enumerable: true, get: function () { return DataValues_1.Phone; } });
+Object.defineProperty(exports, "EMail", { enumerable: true, get: function () { return DataValues_1.EMail; } });
+Object.defineProperty(exports, "Sex", { enumerable: true, get: function () { return DataValues_1.Sex; } });
+Object.defineProperty(exports, "URL", { enumerable: true, get: function () { return DataValues_1.URL; } });
+Object.defineProperty(exports, "DNI", { enumerable: true, get: function () { return DataValues_1.DNI; } });
+Object.defineProperty(exports, "Number", { enumerable: true, get: function () { return DataValues_1.Number; } });
+Object.defineProperty(exports, "Text", { enumerable: true, get: function () { return DataValues_1.Text; } });
+Object.defineProperty(exports, "Base64", { enumerable: true, get: function () { return DataValues_1.Base64; } });

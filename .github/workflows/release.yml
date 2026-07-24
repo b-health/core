@@ -1,0 +1,68 @@
+name: release
+
+on:
+  push:
+    branches: [master]
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # Skip the bot's own release commit — gated by AUTHOR, never by subject prefix.
+    if: ${{ github.event.head_commit.author.email != 'github-actions[bot]@users.noreply.github.com' }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Test
+        run: npm test
+
+      - name: Determine version bump from conventional commits
+        id: bump
+        run: |
+          RANGE="$(git describe --tags --abbrev=0 2>/dev/null || echo '')"
+          if [ -n "$RANGE" ]; then RANGE="$RANGE..HEAD"; fi
+          SUBJECTS="$(git log $RANGE --format='%s')"
+          BODIES="$(git log $RANGE --format='%B')"
+          if echo "$SUBJECTS" | grep -qE '^[a-z]+(\(.+\))?!:' || echo "$BODIES" | grep -qE '^BREAKING CHANGE:'; then
+            echo "bump=major" >> "$GITHUB_OUTPUT"
+          elif echo "$SUBJECTS" | grep -qE '^feat(\(.+\))?:'; then
+            echo "bump=minor" >> "$GITHUB_OUTPUT"
+          else
+            echo "bump=patch" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump, rebuild, commit, tag
+        id: release
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          NEW_VERSION="$(npm version ${{ steps.bump.outputs.bump }} --no-git-tag-version)"
+          npm run build
+          git add -A
+          git commit -m "release: ${NEW_VERSION} [skip ci]"
+          git tag "${NEW_VERSION}"
+          git push --atomic origin master "${NEW_VERSION}"
+          echo "version=${NEW_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub release (idempotent)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.release.outputs.version }}"
+          if ! gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release create "$VERSION" --title "$VERSION" --generate-notes
+          fi

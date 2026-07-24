@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Build
+        run: npm run build
+
+      - name: Committed dist matches rebuild
+        run: git diff --exit-code -- dist
+
+      - name: Test
+        run: npm test
+
+      - name: Package surface smoke
+        run: |
+          node -e "const c=require('./dist/index.js'); ['CheckValue','Phone','EMail','Sex','URL','DNI','Number','Text','Base64'].forEach(k=>{ if(!c[k]) throw new Error('missing export '+k); }); if(c.Phone.toWaCanonical('3513290031')!=='543513290031') throw new Error('Phone.toWaCanonical broken');"
+          npm pack --dry-run
