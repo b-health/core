@@ -33,12 +33,23 @@ describe("Phone", () => {
       expect(Phone.normalize("3511545678901")).toBe("3511545678901"); // 13 dígitos: no se toca
     });
 
-    it("no aplica la regla del 15 a un extranjero de 12 dígitos", () => {
-      // Ningún código de área AR empieza con 4-9, así que estos no tienen lectura argentina.
+    it("no aplica las reglas argentinas a un número extranjero", () => {
       expect(Phone.normalize("528151234567")).toBe("528151234567"); // +52 81 5123 4567 (Monterrey)
       expect(Phone.normalize("571512345678")).toBe("571512345678"); // Colombia
-      expect(Phone.normalize("581512345678")).toBe("581512345678"); // Venezuela
-      expect(Phone.normalize("901512345678")).toBe("901512345678"); // Turquía
+      expect(Phone.normalize("393315123456")).toBe("393315123456"); // móvil italiano real
+      expect(Phone.normalize("351215123456")).toBe("351215123456"); // Lisboa
+      expect(Phone.normalize("306915123456")).toBe("306915123456"); // Grecia
+    });
+
+    it("lee como argentino un local pelado cuyo área choca con un código de país", () => {
+      // 67 filas reales de prod (hospital 12, Córdoba interior) rompían si la lectura
+      // internacional iba primero: 358 es Finlandia, 352 Luxemburgo, 261 Madagascar,
+      // 381 Serbia, 297 Aruba. Argentina va primero, siempre.
+      expect(Phone.normalize("3585044082")).toBe("3585044082"); // área 358 (San Francisco)
+      expect(Phone.normalize("3525306912")).toBe("3525306912"); // área 352
+      expect(Phone.normalize("2614567890")).toBe("2614567890"); // área 261 (Mendoza)
+      expect(Phone.normalize("3814567890")).toBe("3814567890"); // área 381 (Tucumán)
+      expect(Phone.normalize("2974567890")).toBe("2974567890"); // área 297 (Comodoro)
     });
   });
 
@@ -79,11 +90,21 @@ describe("Phone", () => {
     });
 
     it("no lee como argentino a un extranjero con un 15 en posición de área", () => {
-      // Antes del guard, la regla del 15 lo colapsaba a "5281234567" y salía "545281234567".
+      // Con la tabla de prefijos hecha a mano, la regla del 15 los colapsaba: México
+      // salía "545281234567" e Italia "543933123456".
       expect(Phone.toWaCanonical("528151234567")).toBe("528151234567"); // México
       expect(Phone.toWaCanonical("+52 81 5123 4567")).toBe("528151234567");
-      expect(Phone.toWaCanonical("571512345678")).toBe("571512345678"); // Colombia
-      expect(Phone.toWaCanonical("911512345678")).toBe("911512345678"); // India
+      expect(Phone.toWaCanonical("393315123456")).toBe("393315123456"); // móvil italiano real
+      expect(Phone.toWaCanonical("351215123456")).toBe("351215123456"); // Lisboa
+      expect(Phone.toWaCanonical("306915123456")).toBe("306915123456"); // Grecia
+    });
+
+    it("un local pelado con área que choca con un código de país sigue siendo argentino", () => {
+      // Éste es el caso que se rompía de verdad en prod: 67 conversaciones del hospital 12
+      // habrían pasado a enviarse sin el 54, a un destinatario equivocado.
+      expect(Phone.toWaCanonical("3585044082")).toBe("543585044082");
+      expect(Phone.toWaCanonical("2614567890")).toBe("542614567890");
+      expect(Phone.toWaCanonical("3814567890")).toBe("543814567890");
     });
 
     it("resolves the Córdoba-351 vs Portugal-+351 collision Argentina-first", () => {

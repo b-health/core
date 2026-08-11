@@ -14,14 +14,12 @@ export declare class Phone {
     /** True when the value is exactly 10 digits (the local canonical form). */
     static isValid: (phone?: string) => boolean;
     /**
-     * Local canonical form: digits only, without country code (`54`), the mobile
-     * `9`, or a leading `0` → 10 digits. Also collapses the embedded mobile `15`
-     * after a 2-4 digit area code (`0351 15 456-7890`, as typed into a HIS) when
-     * — and only when — dropping it leaves exactly 10 digits.
+     * Local canonical form for an Argentine number: 10 digits, no country code,
+     * no mobile `9`, no leading `0`. Accepts everything a HIS types, embedded
+     * mobile `15` included (`0351 15 456-7890` → `3514567890`).
      *
-     * Both rules require an Argentine reading (see {@link AR_LOCAL_START}); a
-     * foreign E.164 number is returned untouched rather than mangled into a
-     * look-alike local number.
+     * A foreign number is returned as E.164 digits, untouched — never mangled
+     * into a look-alike local number (see {@link read}).
      */
     static normalize: (phone?: string | null) => string;
     /**
@@ -29,12 +27,9 @@ export declare class Phone {
      *
      * Argentine numbers collapse to `54` + 10 local digits — accepts `+549…`,
      * `549…`, `54…`, `0…`, the embedded `15`, and the bare 10-digit local number.
-     * Numbers already carrying a known foreign country code (11-15 digits, the
-     * shape WhatsApp always delivers) pass through untouched. Returns `null`
-     * when neither reading applies.
-     *
-     * Ambiguity is resolved Argentina-first: a bare 10-digit number is read as
-     * local AR, never as a short foreign E.164.
+     * Note this is the platform's own key, not strict E.164: the mobile `9` is
+     * dropped. Foreign numbers pass through as their E.164 digits. Returns `null`
+     * when the value is not a valid number under any reading.
      */
     static toWaCanonical: (phone?: string | null) => string | null;
 }
