@@ -1,49 +1,43 @@
+import { parsePhoneNumberFromString } from "libphonenumber-js";
 import { CheckValue } from "./CheckValue";
 
-/**
- * Country calling codes accepted by {@link Phone.toWaCanonical} as an already
- * complete E.164 number (pass-through). `54` is intentionally absent: anything
- * that reads as Argentine goes through the local path first, which also settles
- * area-code/country-code collisions (Córdoba `351` vs Portugal `+351`) in
- * favour of the Argentine reading. Unlisted countries yield `null` —
- * conservative: reject rather than guess a destination.
- */
-const FOREIGN_COUNTRY_CODES = new Set<string>([
-  // Americas
-  "1", "51", "52", "53", "55", "56", "57", "58",
-  "501", "502", "503", "504", "505", "506", "507", "509",
-  "591", "592", "593", "594", "595", "596", "597", "598", "599",
-  // Europe
-  "30", "31", "32", "33", "34", "36", "39", "40", "41", "43", "44", "45", "46", "47", "48", "49",
-  "350", "351", "352", "353", "354", "355", "356", "357", "358", "359",
-  "370", "371", "372", "373", "374", "375", "376", "377", "378",
-  "380", "381", "382", "383", "385", "386", "387", "389",
-  "420", "421", "423", "7",
-  // Middle East / Asia / Oceania / Africa (majors)
-  "20", "27", "60", "61", "62", "63", "64", "65", "66",
-  "81", "82", "84", "86", "90", "91", "92", "93", "94", "95", "98",
-  "212", "213", "216", "218", "234", "254",
-  "852", "853", "855", "856", "880", "886",
-  "960", "961", "962", "963", "964", "965", "966", "968",
-  "971", "972", "973", "974", "975", "976", "977",
-  "992", "993", "994", "995", "996", "998",
-]);
+/** An Argentine number, carrying its 10-digit local form, or a complete foreign E.164. */
+type PhoneReading = { kind: "AR"; local: string } | { kind: "FOREIGN"; digits: string };
 
-const hasForeignCountryCode = (digits: string): boolean => {
-  return [3, 2, 1].some((len) => FOREIGN_COUNTRY_CODES.has(digits.slice(0, len)));
+/**
+ * Single parsing entry point, backed by libphonenumber (the numbering-plan metadata
+ * Google maintains and WhatsApp itself uses).
+ *
+ * WhatsApp delivers E.164 **without** the `+`, so a bare digit string is ambiguous and
+ * the order matters: Argentina is tried **first**, with `AR` as the default region, which
+ * is what a HIS types (`0351 15 456-7890`, embedded mobile `15` included). Reading
+ * international first would hand Mendoza (`261…`) to Madagascar and Tucumán (`381…`) to
+ * Serbia, whose country codes collide with those area codes.
+ *
+ * Only once no Argentine reading holds does the value get read as a foreign E.164 — and
+ * there libphonenumber settles what a prefix table could only guess at: `+39 331 512 3456`
+ * is a real Italian mobile and no Argentine number at all, so it is left untouched.
+ */
+const read = (phone?: string | null): PhoneReading | null => {
+  const digits = String(phone ?? "").replace(/\D/g, "");
+  if (!digits) return null;
+
+  const argentine = parsePhoneNumberFromString(digits, "AR");
+  if (argentine?.isValid() && argentine.country === "AR") {
+    // E.164 for an Argentine mobile carries a `9` before the area code; the platform's
+    // local keyspace has always been the bare 10 digits, so it is dropped here.
+    const national = String(argentine.nationalNumber);
+    return { kind: "AR", local: national.length === 11 && national.startsWith("9") ? national.slice(1) : national };
+  }
+
+  const international = parsePhoneNumberFromString(`+${digits}`);
+  if (international?.isValid()) {
+    return international.country === "AR"
+      ? { kind: "AR", local: String(international.nationalNumber).replace(/^9/, "") }
+      : { kind: "FOREIGN", digits };
+  }
+  return null;
 };
-
-/**
- * Every Argentine area code belongs to the `11`, `2xx`/`2xxx` or `3xx`/`3xxx`
- * families — none starts with 4-9, and `15` is a mobile prefix, never an area
- * code. That makes the leading digits the cheap discriminator that stops the
- * Argentine rules (the `54`/`9`/`0` strips and the embedded-`15` collapse) from
- * firing on a foreign E.164 number: `+52 81 5123 4567` (Monterrey) used to
- * collapse to `5281234567`, and `+90 151…` (Turkey) lost its `9`/`0` and read
- * as `1512345678`. Collisions among 1/2/3-leading country codes (Portugal
- * `351` vs Córdoba `351`) stay resolved Argentina-first, as documented above.
- */
-const AR_LOCAL_START = /^(?:11|[23])/;
 
 /**
  * Patient phone numbers.
@@ -64,30 +58,19 @@ export class Phone {
   };
 
   /**
-   * Local canonical form: digits only, without country code (`54`), the mobile
-   * `9`, or a leading `0` → 10 digits. Also collapses the embedded mobile `15`
-   * after a 2-4 digit area code (`0351 15 456-7890`, as typed into a HIS) when
-   * — and only when — dropping it leaves exactly 10 digits.
+   * Local canonical form for an Argentine number: 10 digits, no country code,
+   * no mobile `9`, no leading `0`. Accepts everything a HIS types, embedded
+   * mobile `15` included (`0351 15 456-7890` → `3514567890`).
    *
-   * Both rules require an Argentine reading (see {@link AR_LOCAL_START}); a
-   * foreign E.164 number is returned untouched rather than mangled into a
-   * look-alike local number.
+   * A foreign number is returned as E.164 digits, untouched — never mangled
+   * into a look-alike local number (see {@link read}).
    */
   static normalize = (phone?: string | null): string => {
-    const digits = (phone ?? "").replace(/\D/g, "");
-    const stripped = digits.replace(/^54/, "").replace(/^9/, "").replace(/^0/, "");
-    if (Phone.isValid(stripped) && AR_LOCAL_START.test(stripped)) return stripped;
-    if (stripped.length === 12 && AR_LOCAL_START.test(stripped)) {
-      for (const areaLen of [2, 3, 4]) {
-        if (stripped.startsWith("15", areaLen)) {
-          return stripped.slice(0, areaLen) + stripped.slice(areaLen + 2);
-        }
-      }
-    }
-    // Sin lectura argentina: un E.164 extranjero completo se devuelve intacto — los
-    // strips de arriba son reglas del plan numérico AR y acá solo destruirían el dato.
-    if (digits.length >= 11 && digits.length <= 15 && hasForeignCountryCode(digits)) return digits;
-    return stripped;
+    const reading = read(phone);
+    if (reading) return reading.kind === "AR" ? reading.local : reading.digits;
+    // Sin lectura válida (basura, un local sin código de área) se preserva el resultado
+    // histórico de los strips, para no re-keyear filas viejas que ya guardaron ese valor.
+    return (phone ?? "").replace(/\D/g, "").replace(/^54/, "").replace(/^9/, "").replace(/^0/, "");
   };
 
   /**
@@ -95,19 +78,14 @@ export class Phone {
    *
    * Argentine numbers collapse to `54` + 10 local digits — accepts `+549…`,
    * `549…`, `54…`, `0…`, the embedded `15`, and the bare 10-digit local number.
-   * Numbers already carrying a known foreign country code (11-15 digits, the
-   * shape WhatsApp always delivers) pass through untouched. Returns `null`
-   * when neither reading applies.
-   *
-   * Ambiguity is resolved Argentina-first: a bare 10-digit number is read as
-   * local AR, never as a short foreign E.164.
+   * Note this is the platform's own key, not strict E.164: the mobile `9` is
+   * dropped. Foreign numbers pass through as their E.164 digits. Returns `null`
+   * when the value is not a valid number under any reading.
    */
   static toWaCanonical = (phone?: string | null): string | null => {
-    const local = Phone.normalize(phone);
-    if (Phone.isValid(local)) return `54${local}`;
-    const digits = (phone ?? "").replace(/\D/g, "");
-    if (digits.length >= 11 && digits.length <= 15 && hasForeignCountryCode(digits)) return digits;
-    return null;
+    const reading = read(phone);
+    if (!reading) return null;
+    return reading.kind === "AR" ? `54${reading.local}` : reading.digits;
   };
 }
 
