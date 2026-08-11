@@ -34,6 +34,18 @@ const hasForeignCountryCode = (digits: string): boolean => {
 };
 
 /**
+ * Every Argentine area code belongs to the `11`, `2xx`/`2xxx` or `3xx`/`3xxx`
+ * families — none starts with 4-9, and `15` is a mobile prefix, never an area
+ * code. That makes the leading digits the cheap discriminator that stops the
+ * Argentine rules (the `54`/`9`/`0` strips and the embedded-`15` collapse) from
+ * firing on a foreign E.164 number: `+52 81 5123 4567` (Monterrey) used to
+ * collapse to `5281234567`, and `+90 151…` (Turkey) lost its `9`/`0` and read
+ * as `1512345678`. Collisions among 1/2/3-leading country codes (Portugal
+ * `351` vs Córdoba `351`) stay resolved Argentina-first, as documented above.
+ */
+const AR_LOCAL_START = /^(?:11|[23])/;
+
+/**
  * Patient phone numbers.
  *
  * Two keyspaces coexist in the platform and this class exposes both:
@@ -56,17 +68,25 @@ export class Phone {
    * `9`, or a leading `0` → 10 digits. Also collapses the embedded mobile `15`
    * after a 2-4 digit area code (`0351 15 456-7890`, as typed into a HIS) when
    * — and only when — dropping it leaves exactly 10 digits.
+   *
+   * Both rules require an Argentine reading (see {@link AR_LOCAL_START}); a
+   * foreign E.164 number is returned untouched rather than mangled into a
+   * look-alike local number.
    */
   static normalize = (phone?: string | null): string => {
-    const stripped = (phone ?? "").replace(/\D/g, "").replace(/^54/, "").replace(/^9/, "").replace(/^0/, "");
-    if (Phone.isValid(stripped)) return stripped;
-    if (stripped.length === 12) {
+    const digits = (phone ?? "").replace(/\D/g, "");
+    const stripped = digits.replace(/^54/, "").replace(/^9/, "").replace(/^0/, "");
+    if (Phone.isValid(stripped) && AR_LOCAL_START.test(stripped)) return stripped;
+    if (stripped.length === 12 && AR_LOCAL_START.test(stripped)) {
       for (const areaLen of [2, 3, 4]) {
         if (stripped.startsWith("15", areaLen)) {
           return stripped.slice(0, areaLen) + stripped.slice(areaLen + 2);
         }
       }
     }
+    // Sin lectura argentina: un E.164 extranjero completo se devuelve intacto — los
+    // strips de arriba son reglas del plan numérico AR y acá solo destruirían el dato.
+    if (digits.length >= 11 && digits.length <= 15 && hasForeignCountryCode(digits)) return digits;
     return stripped;
   };
 
