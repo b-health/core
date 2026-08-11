@@ -18,6 +18,10 @@ export declare class Phone {
      * `9`, or a leading `0` → 10 digits. Also collapses the embedded mobile `15`
      * after a 2-4 digit area code (`0351 15 456-7890`, as typed into a HIS) when
      * — and only when — dropping it leaves exactly 10 digits.
+     *
+     * Both rules require an Argentine reading (see {@link AR_LOCAL_START}); a
+     * foreign E.164 number is returned untouched rather than mangled into a
+     * look-alike local number.
      */
     static normalize: (phone?: string | null) => string;
     /**

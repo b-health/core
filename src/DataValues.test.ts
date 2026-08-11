@@ -32,6 +32,14 @@ describe("Phone", () => {
       expect(Phone.normalize("35115456789")).toBe("35115456789"); // 11 dígitos: no se toca
       expect(Phone.normalize("3511545678901")).toBe("3511545678901"); // 13 dígitos: no se toca
     });
+
+    it("no aplica la regla del 15 a un extranjero de 12 dígitos", () => {
+      // Ningún código de área AR empieza con 4-9, así que estos no tienen lectura argentina.
+      expect(Phone.normalize("528151234567")).toBe("528151234567"); // +52 81 5123 4567 (Monterrey)
+      expect(Phone.normalize("571512345678")).toBe("571512345678"); // Colombia
+      expect(Phone.normalize("581512345678")).toBe("581512345678"); // Venezuela
+      expect(Phone.normalize("901512345678")).toBe("901512345678"); // Turquía
+    });
   });
 
   describe("toWaCanonical", () => {
@@ -68,6 +76,14 @@ describe("Phone", () => {
 
     it("is idempotent for foreign numbers", () => {
       expect(Phone.toWaCanonical(Phone.toWaCanonical("393756473747")!)).toBe("393756473747");
+    });
+
+    it("no lee como argentino a un extranjero con un 15 en posición de área", () => {
+      // Antes del guard, la regla del 15 lo colapsaba a "5281234567" y salía "545281234567".
+      expect(Phone.toWaCanonical("528151234567")).toBe("528151234567"); // México
+      expect(Phone.toWaCanonical("+52 81 5123 4567")).toBe("528151234567");
+      expect(Phone.toWaCanonical("571512345678")).toBe("571512345678"); // Colombia
+      expect(Phone.toWaCanonical("911512345678")).toBe("911512345678"); // India
     });
 
     it("resolves the Córdoba-351 vs Portugal-+351 collision Argentina-first", () => {
