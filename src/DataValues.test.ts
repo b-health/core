@@ -20,6 +20,18 @@ describe("Phone", () => {
       expect(Phone.normalize("03513290031")).toBe("3513290031");
       expect(Phone.normalize("3513290031")).toBe("3513290031");
     });
+
+    it("collapses the embedded mobile 15 after the area code (HIS input)", () => {
+      expect(Phone.normalize("351154567890")).toBe("3514567890"); // área de 3 (Córdoba)
+      expect(Phone.normalize("0351 15 456-7890")).toBe("3514567890");
+      expect(Phone.normalize("111534567890")).toBe("1134567890"); // área de 2 (AMBA)
+      expect(Phone.normalize("354115123456")).toBe("3541123456"); // área de 4
+    });
+
+    it("only drops the 15 when the result is exactly 10 digits", () => {
+      expect(Phone.normalize("35115456789")).toBe("35115456789"); // 11 dígitos: no se toca
+      expect(Phone.normalize("3511545678901")).toBe("3511545678901"); // 13 dígitos: no se toca
+    });
   });
 
   describe("toWaCanonical", () => {
@@ -43,6 +55,33 @@ describe("Phone", () => {
       expect(Phone.toWaCanonical("12345")).toBeNull();
       expect(Phone.toWaCanonical("")).toBeNull();
       expect(Phone.toWaCanonical(undefined)).toBeNull();
+    });
+
+    it("passes through foreign E.164 numbers untouched (CU-86bbc1ur6)", () => {
+      expect(Phone.toWaCanonical("393756473747")).toBe("393756473747"); // Italia
+      expect(Phone.toWaCanonical("+39 375 647 3747")).toBe("393756473747");
+      expect(Phone.toWaCanonical("59172108250")).toBe("59172108250"); // Bolivia
+      expect(Phone.toWaCanonical("5511987654321")).toBe("5511987654321"); // Brasil
+      expect(Phone.toWaCanonical("12025550123")).toBe("12025550123"); // US
+      expect(Phone.toWaCanonical("34612345678")).toBe("34612345678"); // España
+    });
+
+    it("is idempotent for foreign numbers", () => {
+      expect(Phone.toWaCanonical(Phone.toWaCanonical("393756473747")!)).toBe("393756473747");
+    });
+
+    it("resolves the Córdoba-351 vs Portugal-+351 collision Argentina-first", () => {
+      expect(Phone.toWaCanonical("351154567890")).toBe("543514567890"); // 15 incrustado → AR
+      expect(Phone.toWaCanonical("351212345678")).toBe("351212345678"); // PT legítimo (351 + 2...)
+    });
+
+    it("reads a bare 10-digit number as local AR, never as short foreign E.164", () => {
+      expect(Phone.toWaCanonical("3513290031")).toBe("543513290031");
+    });
+
+    it("returns null for an unknown country code or a broken 54-number", () => {
+      expect(Phone.toWaCanonical("99912345678901")).toBeNull();
+      expect(Phone.toWaCanonical("5412345")).toBeNull();
     });
   });
 });

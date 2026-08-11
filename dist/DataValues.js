@@ -3,14 +3,47 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.Base64 = exports.Text = exports.Number = exports.DNI = exports.URL = exports.Sex = exports.EMail = exports.Phone = void 0;
 const CheckValue_1 = require("./CheckValue");
 /**
- * Argentine patient phone numbers.
+ * Country calling codes accepted by {@link Phone.toWaCanonical} as an already
+ * complete E.164 number (pass-through). `54` is intentionally absent: anything
+ * that reads as Argentine goes through the local path first, which also settles
+ * area-code/country-code collisions (Córdoba `351` vs Portugal `+351`) in
+ * favour of the Argentine reading. Unlisted countries yield `null` —
+ * conservative: reject rather than guess a destination.
+ */
+const FOREIGN_COUNTRY_CODES = new Set([
+    // Americas
+    "1", "51", "52", "53", "55", "56", "57", "58",
+    "501", "502", "503", "504", "505", "506", "507", "509",
+    "591", "592", "593", "594", "595", "596", "597", "598", "599",
+    // Europe
+    "30", "31", "32", "33", "34", "36", "39", "40", "41", "43", "44", "45", "46", "47", "48", "49",
+    "350", "351", "352", "353", "354", "355", "356", "357", "358", "359",
+    "370", "371", "372", "373", "374", "375", "376", "377", "378",
+    "380", "381", "382", "383", "385", "386", "387", "389",
+    "420", "421", "423", "7",
+    // Middle East / Asia / Oceania / Africa (majors)
+    "20", "27", "60", "61", "62", "63", "64", "65", "66",
+    "81", "82", "84", "86", "90", "91", "92", "93", "94", "95", "98",
+    "212", "213", "216", "218", "234", "254",
+    "852", "853", "855", "856", "880", "886",
+    "960", "961", "962", "963", "964", "965", "966", "968",
+    "971", "972", "973", "974", "975", "976", "977",
+    "992", "993", "994", "995", "996", "998",
+]);
+const hasForeignCountryCode = (digits) => {
+    return [3, 2, 1].some((len) => FOREIGN_COUNTRY_CODES.has(digits.slice(0, len)));
+};
+/**
+ * Patient phone numbers.
  *
  * Two keyspaces coexist in the platform and this class exposes both:
  * - **local canonical** (`normalize`) — 10 digits, no country code, no mobile
- *   `9`, no leading `0`. This is the patient keyspace used by the API.
- * - **WhatsApp canonical** (`toWaCanonical`) — `54` + 10 digits, matching what
- *   Kapso puts in `conversation.phone_number` and what OCA stores for inbound
- *   messages.
+ *   `9`, no leading `0`. This is the patient keyspace used by the API, and it
+ *   is Argentina-only by definition.
+ * - **WhatsApp canonical** (`toWaCanonical`) — E.164 digits without `+`,
+ *   matching what Kapso puts in `conversation.phone_number` and what OCA
+ *   stores for inbound messages: `54` + 10 digits for Argentine numbers,
+ *   the number untouched for foreign ones.
  */
 class Phone {
 }
@@ -21,20 +54,43 @@ Phone.isValid = (phone) => {
 };
 /**
  * Local canonical form: digits only, without country code (`54`), the mobile
- * `9`, or a leading `0` → 10 digits.
+ * `9`, or a leading `0` → 10 digits. Also collapses the embedded mobile `15`
+ * after a 2-4 digit area code (`0351 15 456-7890`, as typed into a HIS) when
+ * — and only when — dropping it leaves exactly 10 digits.
  */
 Phone.normalize = (phone) => {
-    return (phone ?? "").replace(/\D/g, "").replace(/^54/, "").replace(/^9/, "").replace(/^0/, "");
+    const stripped = (phone ?? "").replace(/\D/g, "").replace(/^54/, "").replace(/^9/, "").replace(/^0/, "");
+    if (Phone.isValid(stripped))
+        return stripped;
+    if (stripped.length === 12) {
+        for (const areaLen of [2, 3, 4]) {
+            if (stripped.startsWith("15", areaLen)) {
+                return stripped.slice(0, areaLen) + stripped.slice(areaLen + 2);
+            }
+        }
+    }
+    return stripped;
 };
 /**
- * WhatsApp canonical form: `54` + 10 local digits (no mobile `9`), matching
- * the inbound conversation keyspace. Collapses `+549…`, `549…`, `54…`, `0…`
- * and the bare 10-digit local number. Returns `null` when the input does not
- * normalize to 10 local digits (invalid number).
+ * WhatsApp canonical form (E.164 digits, no `+`).
+ *
+ * Argentine numbers collapse to `54` + 10 local digits — accepts `+549…`,
+ * `549…`, `54…`, `0…`, the embedded `15`, and the bare 10-digit local number.
+ * Numbers already carrying a known foreign country code (11-15 digits, the
+ * shape WhatsApp always delivers) pass through untouched. Returns `null`
+ * when neither reading applies.
+ *
+ * Ambiguity is resolved Argentina-first: a bare 10-digit number is read as
+ * local AR, never as a short foreign E.164.
  */
 Phone.toWaCanonical = (phone) => {
     const local = Phone.normalize(phone);
-    return Phone.isValid(local) ? `54${local}` : null;
+    if (Phone.isValid(local))
+        return `54${local}`;
+    const digits = (phone ?? "").replace(/\D/g, "");
+    if (digits.length >= 11 && digits.length <= 15 && hasForeignCountryCode(digits))
+        return digits;
+    return null;
 };
 /** Email address validation. */
 class EMail {
