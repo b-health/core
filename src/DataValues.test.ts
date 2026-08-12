@@ -33,12 +33,23 @@ describe("Phone", () => {
       expect(Phone.normalize("3511545678901")).toBe("3511545678901"); // 13 dígitos: no se toca
     });
 
-    it("no aplica las reglas argentinas a un número extranjero", () => {
+    it("no aplica las reglas argentinas a un extranjero sin lectura AR posible", () => {
       expect(Phone.normalize("528151234567")).toBe("528151234567"); // +52 81 5123 4567 (Monterrey)
       expect(Phone.normalize("571512345678")).toBe("571512345678"); // Colombia
-      expect(Phone.normalize("393315123456")).toBe("393315123456"); // móvil italiano real
-      expect(Phone.normalize("351215123456")).toBe("351215123456"); // Lisboa
-      expect(Phone.normalize("306915123456")).toBe("306915123456"); // Grecia
+      expect(Phone.normalize("581512345678")).toBe("581512345678"); // Venezuela
+    });
+
+    it("resuelve a favor de Argentina cuando ambas lecturas son válidas", () => {
+      // Colisión inherente: el colapso del 15 deja un local AR que libphonenumber también
+      // valida, así que los dígitos no alcanzan para decidir. Gana AR, como está documentado
+      // — y los datos lo respaldan: 104 teléfonos reales de pacientes (73 de fucdim, área
+      // 353 = Villa María) solo se leen bien por acá. El costo es que un +39/+351/+30 con un
+      // 15 en esa posición se sigue leyendo como argentino; eso solo lo arregla saber por
+      // qué puerta entró el número (HIS vs WhatsApp).
+      expect(Phone.normalize("353415580557")).toBe("3534580557"); // fucdim, Villa María
+      expect(Phone.normalize("265215346392")).toBe("2652346392"); // San Luis
+      expect(Phone.normalize("380415682916")).toBe("3804682916"); // La Rioja
+      expect(Phone.normalize("383315544430")).toBe("3833544430"); // Catamarca
     });
 
     it("lee como argentino un local pelado cuyo área choca con un código de país", () => {
@@ -89,14 +100,22 @@ describe("Phone", () => {
       expect(Phone.toWaCanonical(Phone.toWaCanonical("393756473747")!)).toBe("393756473747");
     });
 
-    it("no lee como argentino a un extranjero con un 15 en posición de área", () => {
-      // Con la tabla de prefijos hecha a mano, la regla del 15 los colapsaba: México
-      // salía "545281234567" e Italia "543933123456".
+    it("no lee como argentino a un extranjero sin lectura AR posible", () => {
+      // Con la tabla hecha a mano, la regla del 15 colapsaba México a "545281234567".
       expect(Phone.toWaCanonical("528151234567")).toBe("528151234567"); // México
       expect(Phone.toWaCanonical("+52 81 5123 4567")).toBe("528151234567");
-      expect(Phone.toWaCanonical("393315123456")).toBe("393315123456"); // móvil italiano real
-      expect(Phone.toWaCanonical("351215123456")).toBe("351215123456"); // Lisboa
-      expect(Phone.toWaCanonical("306915123456")).toBe("306915123456"); // Grecia
+      // Móviles de ejemplo de libphonenumber, en E.164 sin `+` como los entrega WhatsApp.
+      expect(Phone.toWaCanonical("905012345678")).toBe("905012345678"); // Turquía
+      expect(Phone.toWaCanonical("573211234567")).toBe("573211234567"); // Colombia
+      expect(Phone.toWaCanonical("393123456789")).toBe("393123456789"); // Italia
+      expect(Phone.toWaCanonical("59171234567")).toBe("59171234567"); // Bolivia
+    });
+
+    it("respeta el + cuando viene explícito", () => {
+      // Un número con prefijo internacional explícito no es ambiguo, así que la lectura
+      // AR no se le aplica ni cuando el colapso del 15 daría un local válido.
+      expect(Phone.toWaCanonical("+39 331 512 3456")).toBe("393315123456");
+      expect(Phone.toWaCanonical("+351 21 512 3456")).toBe("351215123456");
     });
 
     it("un local pelado con área que choca con un código de país sigue siendo argentino", () => {

@@ -4,6 +4,34 @@ exports.Base64 = exports.Text = exports.Number = exports.DNI = exports.URL = exp
 const libphonenumber_js_1 = require("libphonenumber-js");
 const CheckValue_1 = require("./CheckValue");
 /**
+ * Structural invariant of the local keyspace that libphonenumber's AR metadata does not
+ * enforce on its own: exactly 10 digits, opening with the `11`, `2x` or `3x` area families
+ * (none start with 4-9). Without it the library blesses readings like `82215326678`
+ * (11 digits) or `8657520140` (area `865`), and a Korean or Chinese number ends up sent
+ * as Argentine — 2 real cases in the client databases.
+ */
+const isArLocal = (local) => /^(?:11\d{8}|[23]\d{9})$/.test(local);
+/**
+ * Candidates for a HIS-typed Argentine number carrying the mobile `15` after the area
+ * code. libphonenumber's AR metadata resolves this only for some area lengths, so the
+ * collapse is done here and each candidate is then handed back to libphonenumber for
+ * validation — the area code itself is never guessed.
+ *
+ * Measured on the 361k patient phones in production: 104 numbers (73 of them fucdim,
+ * area 353 = Villa María) only read correctly through this path.
+ */
+const embedded15Candidates = (digits) => {
+    const stripped = digits.replace(/^54/, "").replace(/^9/, "").replace(/^0/, "");
+    if (stripped.length !== 12)
+        return [];
+    const candidates = [];
+    for (const areaLen of [2, 3, 4]) {
+        if (stripped.startsWith("15", areaLen))
+            candidates.push(stripped.slice(0, areaLen) + stripped.slice(areaLen + 2));
+    }
+    return candidates;
+};
+/**
  * Single parsing entry point, backed by libphonenumber (the numbering-plan metadata
  * Google maintains and WhatsApp itself uses).
  *
@@ -18,21 +46,52 @@ const CheckValue_1 = require("./CheckValue");
  * is a real Italian mobile and no Argentine number at all, so it is left untouched.
  */
 const read = (phone) => {
-    const digits = String(phone ?? "").replace(/\D/g, "");
+    const raw = String(phone ?? "").trim();
+    const digits = raw.replace(/\D/g, "");
     if (!digits)
         return null;
+    // Un `+` explícito no es ambiguo: el número ya declara su país, así que las reglas
+    // argentinas no se le aplican. Es la única forma de leer bien un +39/+351 cuyo colapso
+    // del `15` también daría un local argentino válido.
+    if (raw.startsWith("+")) {
+        const declared = (0, libphonenumber_js_1.parsePhoneNumberFromString)(raw);
+        if (declared?.isValid()) {
+            if (declared.country !== "AR")
+                return { kind: "FOREIGN", digits };
+            const local = String(declared.nationalNumber).replace(/^9/, "");
+            if (isArLocal(local))
+                return { kind: "AR", local };
+        }
+    }
+    for (const candidate of embedded15Candidates(digits)) {
+        const salvaged = (0, libphonenumber_js_1.parsePhoneNumberFromString)(candidate, "AR");
+        if (salvaged?.isValid() && salvaged.country === "AR" && isArLocal(candidate)) {
+            return { kind: "AR", local: candidate };
+        }
+    }
     const argentine = (0, libphonenumber_js_1.parsePhoneNumberFromString)(digits, "AR");
     if (argentine?.isValid() && argentine.country === "AR") {
         // E.164 for an Argentine mobile carries a `9` before the area code; the platform's
         // local keyspace has always been the bare 10 digits, so it is dropped here.
         const national = String(argentine.nationalNumber);
-        return { kind: "AR", local: national.length === 11 && national.startsWith("9") ? national.slice(1) : national };
+        const local = national.length === 11 && national.startsWith("9") ? national.slice(1) : national;
+        if (isArLocal(local))
+            return { kind: "AR", local };
     }
+    // Sin `+`, un número de 10 dígitos pertenece al keyspace local argentino por construcción:
+    // WhatsApp entrega E.164 completo (11+ dígitos para el extranjero, 12-13 para AR). Leerlo
+    // como un E.164 corto haría que un local argentino malformado —`4584182243`, 37 casos
+    // reales en las DBs de clientes— se enviara a un número danés o sueco existente. Que no
+    // salga la notificación es preferible a que le llegue a un desconocido.
+    if (digits.length < 11)
+        return null;
     const international = (0, libphonenumber_js_1.parsePhoneNumberFromString)(`+${digits}`);
     if (international?.isValid()) {
-        return international.country === "AR"
-            ? { kind: "AR", local: String(international.nationalNumber).replace(/^9/, "") }
-            : { kind: "FOREIGN", digits };
+        if (international.country !== "AR")
+            return { kind: "FOREIGN", digits };
+        const local = String(international.nationalNumber).replace(/^9/, "");
+        if (isArLocal(local))
+            return { kind: "AR", local };
     }
     return null;
 };
